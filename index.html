@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>フルーツ記憶力</title>
+    <style>
+        body {
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            background-color: #ffffff;
+            text-align: center;
+            transition: background-color 0.3s;
+            user-select: none;
+        }
+        h1 { font-size: 2rem; color: #333; margin: 5px 0; }
+        #stage-info { font-size: 1.4rem; color: #666; margin: 0 0 10px 0; font-weight: bold; }
+        
+        /* 3列のグリッドにして、6個まで綺麗に並ぶように調整 */
+        .grid { 
+            display: grid; 
+            grid-template-columns: repeat(3, 1fr); 
+            gap: 15px; 
+            margin: 15px; 
+            width: 90%; 
+            max-width: 340px; 
+        }
+        button.game-btn { 
+            font-size: 2.5rem; 
+            padding: 15px 0; 
+            border-radius: 20px; 
+            border: 4px solid #ddd; 
+            cursor: pointer; 
+            background: #f9f9f9; 
+            transition: transform 0.1s; 
+            display: none; /* 最初は隠しておいてJSで制御 */
+        }
+        .flash { background-color: #ffff00 !important; border-color: #ff9900 !important; transform: scale(1.05); }
+        
+        #startBtn { font-size: 1.6rem; padding: 15px 40px; border-radius: 50px; background: #007bff; color: white; border: none; cursor: pointer; margin-top: 10px; font-weight: bold; box-shadow: 0 5px 10px rgba(0,0,0,0.1); }
+
+        /* 豪華になった終了画面ボード */
+        .diag {
+            margin-top: 15px;
+            padding: 25px 20px;
+            border: 6px double #ccc;
+            border-radius: 24px;
+            width: 85%;
+            max-width: 400px;
+            background-color: #ffffff;
+            display: none;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.15);
+            box-sizing: border-box;
+            animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+        @keyframes popIn {
+            0% { transform: scale(0.7); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .eval { font-size: 2.4rem; font-weight: bold; margin: 0 0 15px 0; line-height: 1.3; }
+        .diag h2 { font-size: 1.9rem; color: #333; margin: 0; font-weight: bold; line-height: 1.4; }
+    </style>
+</head>
+<body>
+
+    <h1 id="msg">スタートボタンを押してね！</h1>
+    <div id="stage-info"></div>
+
+    <!-- フルーツを6個に増量（いちごとメロンを追加） -->
+    <div class="grid">
+        <button class="game-btn" id="f0" onclick="check(0)">🍎</button>
+        <button class="game-btn" id="f1" onclick="check(1)">🍊</button>
+        <button class="game-btn" id="f2" onclick="check(2)">🍇</button>
+        <button class="game-btn" id="f3" onclick="check(3)">🍌</button>
+        <button class="game-btn" id="f4" onclick="check(4)">🍓</button>
+        <button class="game-btn" id="f5" onclick="check(5)">🍈</button>
+    </div>
+
+    <button id="startBtn" onclick="startGame()">スタート</button>
+
+    <!-- 豪華スタッフ誘導エリア -->
+    <div id="diag" class="diag">
+        <div id="eval" class="eval"></div>
+        <h2 id="diag-text">結果をスタッフに<br>見せに来てね！</h2>
+    </div>
+
+    <script>
+        const ua = navigator.userAgent.toLowerCase();
+        const isAuUq = ua.includes("kddi") || ua.includes("au") || ua.includes("uqmobile");
+        const diag = document.getElementById("diag");
+        const evalText = document.getElementById("eval");
+
+        if (isAuUq) {
+            document.body.style.backgroundColor = "#fff4ee";
+            diag.style.borderColor = "#ff6600";
+            document.getElementById("diag-text").style.color = "#ff6600";
+        } else {
+            diag.style.borderColor = "#333333";
+            document.getElementById("diag-text").style.color = "#333333";
+        }
+
+        // ステージ毎の設定（フルーツの選べる数、光る回数、光る時間、休み時間）
+        const stageConfigs = [
+            { btnCount: 2, flashCount: 2, flashTime: 700, interval: 400 }, // 1回目：2択で2回（超かんたん）
+            { btnCount: 3, flashCount: 3, flashTime: 550, interval: 300 }, // 2回目：3択で3回（ちょっと増えた）
+            { btnCount: 4, flashCount: 3, flashTime: 450, interval: 200 }, // 3回目：4択で3回（いつもの4択）
+            { btnCount: 5, flashCount: 4, flashTime: 350, interval: 150 }, // 4回目：5択で4回（かなり高速）
+            { btnCount: 6, flashCount: 5, flashTime: 280, interval: 100 }  // 5回目：6択で5回（もはや職人技！）
+        ];
+
+        let currentStage = 1;
+        let correctCount = 0;
+        let seq = [], user = [], playing = false;
+
+        function startGame() {
+            currentStage = 1;
+            correctCount = 0;
+            document.getElementById('startBtn').style.display = 'none';
+            diag.style.display = 'none';
+            nextStage();
+        }
+
+        async function nextStage() {
+            if (currentStage > 5) {
+                showFinalResult();
+                return;
+            }
+
+            user = [];
+            playing = false;
+            document.getElementById('stage-info').innerText = currentStage + "回目 / 5回中";
+            document.getElementById('msg').innerText = '光る順番をみてね！';
+
+            let config = stageConfigs[currentStage - 1];
+            
+            // ステージに合わせてボタンの表示数をコントロール
+            for (let i = 0; i < 6; i++) {
+                let b = document.getElementById('f' + i);
+                if (i < config.btnCount) {
+                    b.style.display = 'block';
+                } else {
+                    b.style.display = 'none';
+                }
+            }
+
+            // 出現するフルーツの配列をランダム作成（そのステージのボタン数の中から選ぶ）
+            seq = [];
+            for (let i = 0; i < config.flashCount; i++) {
+                seq.push(Math.floor(Math.random() * config.btnCount));
+            }
+
+            await new Promise(r => setTimeout(r, 1000)); // ボタンが切り替わってからのタメ
+
+            // 順番に光らせる
+            for (let n of seq) {
+                let b = document.getElementById('f' + n);
+                b.classList.add('flash');
+                await new Promise(r => setTimeout(r, config.flashTime));
+                b.classList.remove('flash');
+                await new Promise(r => setTimeout(r, config.interval));
+            }
+
+            document.getElementById('msg').innerText = 'おぼえた順番におしてね！';
+            playing = true;
+        }
+
+        function check(n) {
+            if (!playing) return;
+
+            let b = document.getElementById('f' + n);
+            b.classList.add('flash');
+            setTimeout(() => b.classList.remove('flash'), 150);
+
+            user.push(n);
+
+            // 間違えた場合
+            if (user[user.length - 1] !== seq[user.length - 1]) {
+                playing = false;
+                document.getElementById('msg').innerText = 'ざんねん！❌';
+                currentStage++;
+                setTimeout(nextStage, 1500);
+                return;
+            }
+
+            // このステージをすべて正解した場合
+            if (user.length === seq.length) {
+                playing = false;
+                correctCount++;
+                document.getElementById('msg').innerText = 'せいかい！⭕';
+                currentStage++;
+                setTimeout(nextStage, 1500);
+            }
+        }
+
+        function showFinalResult() {
+            document.getElementById('stage-info').innerText = 'ゲームクリア！';
+            document.getElementById('msg').innerText = '結果発表！';
+
+            // 全表示に戻しておく
+            for (let i = 0; i < 6; i++) {
+                document.getElementById('f' + i).style.display = 'block';
+            }
+
+            if (correctCount === 5) {
+                evalText.innerHTML = "👑 パーフェクト！ 🎉<br><span style='font-size:1.8rem; color:#333;'>5回中 5回せいかい！</span>";
+                evalText.style.color = "#ff3300";
+            } else if (correctCount >= 3) {
+                evalText.innerHTML = "🎉 すごい！ 🥇<br><span style='font-size:1.8rem; color:#333;'>5回中 " + correctCount + "回せいかい！</span>";
+                evalText.style.color = "#ff3300";
+            } else {
+                evalText.innerHTML = "✨ もうすこし！ 🔥<br><span style='font-size:1.8rem; color:#333;'>5回中 " + correctCount + "回せいかい！</span>";
+                evalText.style.color = "#0066cc";
+            }
+
+            document.getElementById('startBtn').style.display = 'block';
+            document.getElementById('startBtn').innerText = 'もう一回あそぶ';
+            diag.style.display = 'block';
+        }
+    </script>
+</body>
+</html>
